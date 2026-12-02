@@ -1,0 +1,9 @@
+/dataset/**
+!/dataset/**/
+!/dataset/**/.gitkeep
+/model_param/**
+!/model_param/**/
+!/model_param/**/.gitkeep
+/outputs/**
+!/outputs/**/
+!/outputs/**/.gitkeep

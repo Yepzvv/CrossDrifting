@@ -368,7 +368,7 @@ class LightningDiT(nn.Module):
     use_remat: bool = False
     
     @nn.compact
-    def __call__(self, x, c, deterministic=True):
+    def __call__(self, x, c, deterministic=True, block_bias=None):
         # Input x is in BHWC format: [B, H, W, C]
         B, H, W, C = x.shape
         p = self.patch_size
@@ -415,6 +415,8 @@ class LightningDiT(nn.Module):
                 prevent_cse=True,
             )
 
+        if block_bias is not None and block_bias.shape != (B, self.depth, self.hidden_size):
+            raise ValueError(f'Expected block_bias with shape ({B}, {self.depth}, {self.hidden_size}).')
         for i in range(self.depth):
             x = BlockCls(
                 hidden_size=self.hidden_size,
@@ -430,6 +432,8 @@ class LightningDiT(nn.Module):
                 param_dtype=self.param_dtype,
                 name=f'blocks_{i}'
             )(x, c, deterministic)
+            if block_bias is not None:
+                x = x + block_bias[:, i, None, :].astype(x.dtype)
 
         # [B, N, p*p*C] -> [B, H, W, C] (BHWC format)
         # Output uses input_size and patch_size (not effective_p)
@@ -507,6 +511,7 @@ class DitGen(nn.Module):
     # Activation checkpointing (remat) to save memory (at the cost of extra compute)
     use_remat: bool = False
     scene_text_dim: int = 0
+    scene_preserve_dtype: bool = False
 
     def dummy_input(self):
         inputs = {
@@ -581,18 +586,25 @@ class DitGen(nn.Module):
             name='LightningDiT_0'
         )
 
-    def generate_image(self, x, cond, deterministic=True):
-        return self.model(x, cond, deterministic=deterministic)
+    def generate_image(self, x, cond, deterministic=True, block_bias=None):
+        return self.model(x, cond, deterministic=deterministic, block_bias=block_bias)
 
-    def c_cfg_noise_to_cond(self, c, cfg_scale, noise_labels, scene_embedding=None):
+    def c_cfg_noise_to_cond(self, c, cfg_scale, noise_labels, scene_embedding=None, class_delta=None):
         B = c.shape[0]
         cond = self.class_embed(c)
-        if self.scene_text_dim:
-            if scene_embedding is None or scene_embedding.shape != (B, self.scene_text_dim):
+        if class_delta is not None:
+            if class_delta.shape != (B, self.cond_dim):
+                raise ValueError(f'Expected class_delta with shape ({B}, {self.cond_dim}).')
+            cond = cond + class_delta.astype(cond.dtype)
+        if self.scene_text_dim and scene_embedding is not None:
+            if scene_embedding.shape != (B, self.scene_text_dim):
                 raise ValueError(f'Expected scene_embedding with shape ({B}, {self.scene_text_dim}).')
             text = enforce_ddp(scene_embedding.astype(jnp.float32))
             text = text * jax.lax.rsqrt(jnp.maximum(jnp.mean(text ** 2, axis=-1, keepdims=True), 1e-12))
-            cond = cond + self.scene_projection(text)
+            scene_delta = self.scene_projection(text)
+            if self.scene_preserve_dtype:
+                scene_delta = scene_delta.astype(cond.dtype)
+            cond = cond + scene_delta
         elif scene_embedding is not None:
             raise ValueError('Set scene_text_dim to enable scene conditioning.')
         if self.noise_classes > 0:
@@ -615,7 +627,8 @@ class DitGen(nn.Module):
             cond = cond.astype(jnp.bfloat16)
         return cond
 
-    def __call__(self, c, cfg_scale=1.0, temp=1.0, deterministic=True, train=False, scene_embedding=None):
+    def __call__(self, c, cfg_scale=1.0, temp=1.0, deterministic=True, train=False,
+                 scene_embedding=None, class_delta=None, block_bias=None):
         B = c.shape[0]
         # Noise generation
         rng = self.make_rng('noise')
@@ -634,9 +647,10 @@ class DitGen(nn.Module):
         noise_labels = random.randint(rng_labels, (B, max(1, self.noise_coords)), 0, max(1, self.noise_classes)) 
         noise_labels = noise_labels + jnp.zeros_like(c, dtype=noise_labels.dtype)[:, None] # move sharding!
         
-        cond = self.c_cfg_noise_to_cond(c, cfg_scale, noise_labels, scene_embedding)
+        cond = self.c_cfg_noise_to_cond(c, cfg_scale, noise_labels, scene_embedding, class_delta)
 
-        samples = self.generate_image(x, cond, deterministic=deterministic)  # Output is already BHWC
+        samples = self.generate_image(x, cond, deterministic=deterministic,
+                                      block_bias=block_bias)  # Output is already BHWC
         
         noise_dict = {"x": x}
         noise_dict["noise_labels"] = noise_labels
