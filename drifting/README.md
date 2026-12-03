@@ -13,6 +13,11 @@
 Official JAX codebase for the ImageNet experiments of *Generative Modeling via Drifting*.
 We provide training, inference, and pretrained weights for one-step image generation on ImageNet 256×256.
 
+This checkout also contains the CrossDrifting course project: NICO++ held-out-scene
+fine-tuning and evaluation built on top of the original ImageNet generator. The
+upstream ImageNet workflow remains supported; the project-specific workflow is
+documented below.
+
 ## Generated Samples
 
 Uncurated conditional ImageNet 256×256 samples (1 NFE, CFG scale 1.0, FID 1.54):
@@ -61,12 +66,29 @@ Try the interactive toy demo to see the algorithm in action:
 ## Table of Contents
 
 - [Quick Start (Inference)](#quick-start-inference)
+- [Project Layout](#project-layout)
 - [Pretrained Models](#pretrained-models)
 - [Environment Setup](#environment-setup)
 - [FID Evaluation](#fid-evaluation)
 - [Training](#training)
 - [Checkpoints and Logs](#checkpoints-and-logs)
 - [Citation](#citation)
+
+## Project Layout
+
+The repository is organized around the original Drifting release and the
+CrossDrifting NICO++ experiments:
+
+| Path | Purpose |
+| --- | --- |
+| `drifting/` | JAX source code, configs, datasets, and evaluation tools |
+| `scene_embeddings/` | Six precomputed NICO++ scene embeddings |
+| `dataset/` | Local NICO++ and ImageNet data; contents are ignored by Git |
+| `model_param/` | Local generator and MAE checkpoints; contents are ignored by Git |
+| `outputs/` | Training runs, checkpoints, samples, and metrics; contents are ignored by Git |
+
+Large datasets, model weights, checkpoints, and logs stay on the server and are
+never committed to the repository.
 
 ## Quick Start (Inference)
 
@@ -222,20 +244,61 @@ We used 64 TPU v6e for the ablation run and 128 TPU v6e for the SOTA runs. Each 
 
 ### NICO++ Held-Out Scene Fine-Tuning
 
-From the parent `Generative` directory, check the manifests and scene embeddings, then run one held-out scene.
+The CrossDrifting workflow fine-tunes a scene-conditioned Drifting generator
+using features from a frozen MAE encoder.
+The six NICO++ scenes are `autumn`, `dim`, `grass`, `outdoor`, `rock`, and
+`water`. Each run holds out one scene for evaluation.
+
+On the A100 server, use the dedicated environment and repository:
 
 ```bash
-python drifting/finetune_nicopp.py --held-out dim --check-data
-python drifting/finetune_nicopp.py --held-out dim --workdir runs/nicopp_dim --steps 100
+cd /data/lgs/projects/jsz/projects/CrossDrifting
+conda activate /data/lgs/projects/jsz/envs/crossdrifting
 ```
 
-The training split uses the five other scenes' `*_train.txt` files. Evaluation uses the held-out scene's `*_test.txt` file and 1536-dimensional text embedding. Each training group uses real images with the same class and scene as its generated images. The loss compares the groups in four pooled feature layers of the frozen MAE encoder. The VAE is frozen as well.
+The dataset and pretrained checkpoints are already available in the ignored
+repository directories:
 
-The generator starts from `model_param/gen`. It retains the pretrained backbone, noise embeddings, and CFG conditioning, and adds a NICO++ class embedding table and a zero-initialized text projection. The latent VAE downloads on the first run. Pass `--vae-path` to use an existing local Flax VAE directory.
+```text
+/data/lgs/projects/jsz/projects/CrossDrifting/dataset/NICOpp/
+/data/lgs/projects/jsz/projects/CrossDrifting/model_param/
+```
 
-Use `--allow-missing-images` for an incomplete local copy. To check the pipeline with a short run, add `--steps 1 --pairs-per-step 1 --positives-per-pair 2 --generated-per-pair 2 --eval-classes 1 --eval-samples-per-class 2`.
+Run the data check before training:
 
-Each run saves training metrics to `training.jsonl`, EMA generator parameters to `params_ema/`, and held-out samples to `held_out_samples/`. The per-class and macro-average MAE feature energy distances are in `evaluation.json`.
+```bash
+python drifting/finetune_nicopp.py \
+  --dataset /data/lgs/projects/jsz/projects/CrossDrifting/dataset/NICOpp \
+  --generator /data/lgs/projects/jsz/projects/CrossDrifting/model_param/gen \
+  --mae /data/lgs/projects/jsz/projects/CrossDrifting/model_param/mae \
+  --embeddings /data/lgs/projects/jsz/projects/CrossDrifting/scene_embeddings \
+  --workdir /data/lgs/projects/jsz/projects/CrossDrifting/outputs/check_data \
+  --held-out dim --check-data
+```
+
+A short smoke run is useful for validating paths and shapes:
+
+```bash
+python drifting/finetune_nicopp.py \
+  --dataset /data/lgs/projects/jsz/projects/CrossDrifting/dataset/NICOpp \
+  --generator /data/lgs/projects/jsz/projects/CrossDrifting/model_param/gen \
+  --mae /data/lgs/projects/jsz/projects/CrossDrifting/model_param/mae \
+  --embeddings /data/lgs/projects/jsz/projects/CrossDrifting/scene_embeddings \
+  --workdir /data/lgs/projects/jsz/projects/CrossDrifting/outputs/smoke_nicopp \
+  --held-out dim --steps 1 --pairs-per-step 1 --positives-per-pair 2 \
+  --generated-per-pair 2 --eval-classes 1 --eval-samples-per-class 2
+```
+
+For a real run, increase `--steps`, set an explicit output directory under
+`outputs/`, and pass any teacher, prototype, identity, or proxy-critic
+artifacts explicitly. Do not rely on the script's placeholder defaults.
+Each run records `training.jsonl`, EMA parameters, held-out samples, and
+`evaluation.json`.
+
+The repository also includes focused tools for condition-manifest creation,
+prototype mapping, checkpoint generation, scene routing, CLIP checks, FID
+recalculation, and sample-sheet assembly. Run each script with `--help` before
+using it; generated artifacts belong under `outputs/`.
 
 ### MAE Pretraining (Optional)
 
