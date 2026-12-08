@@ -2,7 +2,7 @@
 
 ## Zero-Shot Cross-Scene Image Generation with Drifting Models
 
-[![Project](https://img.shields.io/badge/course-project-Generative%20AI-blue)](./)
+[![Project](https://img.shields.io/badge/project-Generative%20AI-blue)](./)
 [![Task](https://img.shields.io/badge/task-zero--shot%20scene%20generation-orange)](./)
 
 > Can a class-conditional, one-step image generator place familiar object categories in unseen scenes without adapting to images from the target scene?
@@ -12,7 +12,7 @@ CrossDrifting extends [Drifting Model](https://arxiv.org/abs/2602.04770) to zero
 [Code Repository](https://github.com/Yepzvv/CrossDrifting) · [Method Overview](#method-overview) · [Results](#results)
 
 <p align="center">
-  <img src="./assets/framework.png" alt="CrossDrifting framework" width="900" />
+  <img src="./assets/fox-scenes.png" alt="Fox examples across six scenes" width="768" />
 </p>
 
 ## Motivation
@@ -93,6 +93,12 @@ Valid comparisons require consistent class–scene combinations, sample counts, 
 
 ## Results
 
+<p align="center">
+  <img src="./assets/qualitative-comparison.png" alt="Qualitative comparison of Original, w/o KL, and Ours for fox, car, and elephant" width="571" />
+</p>
+
+Qualitative examples for fox, car, and elephant. Columns show Original, w/o KL, and Ours. These examples illustrate object identity and scene appearance; they are not strictly paired ablations because some training configurations and random seeds differ.
+
 Reported results on the held-out `Grass` scene:
 
 | Method | FID ↓ | KID ↓ | Scene Acc ↑ | Object Acc ↑ | Joint Acc ↑ |
@@ -112,7 +118,7 @@ These observations depend on a consistent evaluation protocol. The reported FID 
 ```text
 .
 ├── README.md
-├── assets/                 # Project framework figure
+├── assets/                 # Scene examples and qualitative comparison
 ├── drifting/               # Model implementation, training, and evaluation
 │   ├── configs/            # Generator and MAE configurations
 │   ├── dataset/            # Dataset and latent-space utilities
